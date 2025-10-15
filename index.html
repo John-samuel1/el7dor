@@ -47,7 +47,9 @@
     .btn-accent{background: linear-gradient(135deg, var(--acc), var(--acc2)); color:#0b1220; border-color:transparent}
     .btn-danger{background:rgba(239,68,68,.15); border-color:rgba(239,68,68,.45)}
     .btn-ghost{background:rgba(255,255,255,0.06)}
-    .grid{ display:grid; grid-template-columns:1fr; gap:14px; }
+    .grid{
+      display:grid; grid-template-columns:1fr; gap:14px;
+    }
     @media (min-width:900px){ .grid{ grid-template-columns: 1fr 320px; } }
 
     .card{
@@ -85,7 +87,10 @@
       <input id="newName" class="input" type="text" placeholder="اكتب اسم جديد">
       <button class="btn btn-accent" onclick="addPerson()">➕ إضافة شخص</button>
       <button class="btn btn-ghost" onclick="addWeek()">➕ إضافة أسبوع</button>
-      <button class="btn" onclick="exportCSV()">⬇️ حفظ الملف</button>
+      <button class="btn" onclick="exportCSV()">⬇️ تصدير CSV</button>
+      <button class="btn" onclick="exportJSON()">📤 تصدير JSON</button>
+      <input id="importFile" type="file" accept="application/json,.json" style="display:none" />
+      <button class="btn" onclick="document.getElementById('importFile').click()">📥 استيراد JSON</button>
     </div>
 
     <div class="grid">
@@ -96,6 +101,7 @@
       <div class="card">
         <h3 style="margin:4px 0 10px">الإحصائيات</h3>
         <div id="statsList"></div>
+        <div class="note">الإحصائيات مختصرة: عدد مرات الحضور لكل اسم</div>
       </div>
     </div>
   </div>
@@ -104,6 +110,7 @@
 let data = JSON.parse(localStorage.getItem("attendanceData") || '{"people":[],"weeks":[]}');
 
 function saveData() {
+  // ✅ ترتيب الأسماء أبجديًّا قبل الحفظ
   data.people.sort((a,b)=> a.name.localeCompare(b.name, 'ar'));
   localStorage.setItem("attendanceData", JSON.stringify(data));
   render();
@@ -113,6 +120,8 @@ function addPerson() {
   const inp = document.getElementById("newName");
   const name = inp.value.trim();
   if (!name) return;
+
+  // منع تكرار الأسماء
   if (data.people.some(p => p.name === name)) {
     alert("⚠️ الاسم موجود بالفعل!");
     return;
@@ -175,22 +184,27 @@ function deletePerson(pIndex) {
   }
 }
 
+// ===== تصدير CSV (UTF-8 + BOM) مع إجماليات =====
 function exportCSV() {
+  // التواريخ إجبارية لكل أسبوع
   for (let i = 0; i < data.weeks.length; i++) {
     if (!data.weeks[i].date) {
       alert("من فضلك ضع تاريخ لـ " + data.weeks[i].name);
       return;
     }
   }
+
   let rows = [];
   let header = ["الاسم"]
     .concat(data.weeks.map(w => w.name + (w.date ? (" ("+w.date+")") : "")))
     .concat(["عدد مرات الحضور"]);
   rows.push(header);
+
   data.people.forEach(p=>{
     let count = p.attendance.filter(a=>a).length;
     rows.push([p.name].concat(p.attendance.map(a=> a? "✔" : "")).concat([count]));
   });
+
   if (data.weeks.length > 0) {
     let totals = ["الإجمالي"];
     data.weeks.forEach((w, wi)=>{
@@ -200,6 +214,7 @@ function exportCSV() {
     rows.push([]);
     rows.push(totals);
   }
+
   let csvContent = "\uFEFF" + rows.map(r=>r.join(",")).join("\n");
   let blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   let url = URL.createObjectURL(blob);
@@ -208,6 +223,57 @@ function exportCSV() {
   URL.revokeObjectURL(url);
 }
 
+// ===== نسخـة احتياطية JSON =====
+function exportJSON(){
+  const pretty = JSON.stringify(data, null, 2);
+  const blob = new Blob([pretty], {type:"application/json;charset=utf-8"});
+  const dt = new Date();
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth()+1).padStart(2,'0');
+  const dd = String(dt.getDate()).padStart(2,'0');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `attendance_backup_${yyyy}${mm}${dd}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+document.getElementById('importFile').addEventListener('change', (e)=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try{
+      const obj = JSON.parse(reader.result);
+      // تحقق سريع من البنية
+      if(!obj || !Array.isArray(obj.people) || !Array.isArray(obj.weeks)){
+        alert("ملف غير صالح.");
+        return;
+      }
+      // تأكد من أطوال attendance توافق عدد الأسابيع
+      obj.people.forEach(p=>{
+        if(!Array.isArray(p.attendance)) p.attendance = [];
+        if(p.attendance.length < obj.weeks.length){
+          // كمّل false
+          while(p.attendance.length < obj.weeks.length) p.attendance.push(false);
+        }else if(p.attendance.length > obj.weeks.length){
+          p.attendance = p.attendance.slice(0, obj.weeks.length);
+        }
+      });
+      data = obj;
+      saveData();
+      alert("تم استيراد النسخة الاحتياطية بنجاح ✅");
+    }catch(err){
+      console.error(err);
+      alert("حدث خطأ أثناء قراءة الملف.");
+    } finally {
+      e.target.value = ""; // إعادة تعيين اختيار الملف
+    }
+  };
+  reader.readAsText(file, "utf-8");
+});
+
+// ===== الرسم =====
 function render() {
   const table = document.getElementById("attendanceTable");
   table.innerHTML = "";
@@ -216,6 +282,7 @@ function render() {
     document.getElementById("statsList").innerHTML = "<div class='muted'>لا توجد بيانات بعد</div>";
     return;
   }
+
   let header = "<tr><th>الاسم</th>";
   data.weeks.forEach((w, wi)=>{
     header += `<th>
@@ -231,6 +298,7 @@ function render() {
   });
   header += "<th>خيارات</th></tr>";
   table.innerHTML += header;
+
   data.people.forEach((p, pi)=>{
     let row = `<tr><td>${p.name}</td>`;
     data.weeks.forEach((w, wi)=>{
@@ -243,6 +311,8 @@ function render() {
     </td></tr>`;
     table.innerHTML += row;
   });
+
+  // الإحصائيات البسيطة
   const stats = document.getElementById("statsList");
   stats.innerHTML = "";
   data.people.forEach(p=>{
@@ -253,6 +323,8 @@ function render() {
     stats.appendChild(div);
   });
 }
+
+// أول رسم
 render();
 </script>
 </body>
